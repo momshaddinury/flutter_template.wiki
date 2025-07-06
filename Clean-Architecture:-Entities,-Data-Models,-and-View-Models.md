@@ -28,6 +28,7 @@ An Entity represents the core business concept or object in your application's d
 
 ```dart
 // lib/domain/entities/product.dart
+// Represents the core business concept of a Product.
 class Product {
   final String id;
   final String name;
@@ -35,19 +36,58 @@ class Product {
   final double price;
   int stock; // Stock can change, hence not final
 
-  Product({/* ... constructor and validation ... */});
-
-  void deductStock(int quantity) {
-    // Core business rule: stock cannot go below zero
-    if (stock < quantity) {
-      throw StateError('Insufficient stock for product "$name".');
+  Product({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.price,
+    required this.stock,
+  }) {
+    // --- Invariant Business Rules ---
+    if (id.isEmpty) {
+      throw ArgumentError('Product ID cannot be empty.');
     }
-    stock -= quantity;
+    if (name.isEmpty) {
+      throw ArgumentError('Product name cannot be empty.');
+    }
+    if (price <= 0) {
+      throw ArgumentError('Product price must be positive.');
+    }
+    if (stock < 0) {
+      throw ArgumentError('Product stock cannot be negative.');
+    }
   }
 
+  // --- Core Business Logic Methods ---
+
+  /// Reduces the stock of the product.
+  /// Throws a StateError if there's insufficient stock.
+  void deductStock(int quantity) {
+    if (quantity <= 0) {
+      throw ArgumentError('Quantity to deduct must be positive.');
+    }
+    if (stock < quantity) {
+      throw StateError('Insufficient stock for product "$name". Current stock: $stock, requested: $quantity');
+    }
+    stock -= quantity;
+    print('DEBUG: Stock for "$name" (ID: $id) reduced by $quantity. New stock: $stock');
+  }
+
+  /// Calculates the final price after applying a discount.
+  /// Throws an ArgumentError if the discount percentage is invalid.
   double calculateDiscountedPrice(double discountPercentage) {
-    // Core business rule: price calculation
+    if (discountPercentage < 0 || discountPercentage > 100) {
+      throw ArgumentError('Discount percentage must be between 0 and 100.');
+    }
     return price * (1 - discountPercentage / 100);
+  }
+
+  /// Checks if the product is currently available for purchase.
+  bool isAvailable() => stock > 0;
+
+  @override
+  String toString() {
+    return 'Product(id: $id, name: $name, price: \$${price.toStringAsFixed(2)}, stock: $stock)';
   }
 }
 ```
@@ -76,34 +116,52 @@ A Data Model (often referred to as a "DTO" - Data Transfer Object, specifically 
 
 ```dart
 // lib/data/models/product_data_model.dart
+// Represents how a product is stored in a NoSQL database (e.g., Firestore document).
+// Note: Field names might differ from the Entity to match the database schema.
 class ProductDataModel {
   final String id;
-  final String productName; // DB specific name
-  final double unitPrice;   // DB specific name
+  final String productName;        // Matches 'product_name' in DB
+  final String productDescription;
+  final double unitPrice;          // Matches 'unit_price' in DB
   final int availableStock;
-  final DateTime createdAt; // DB specific field
+  final DateTime createdAt;        // Database-specific field (e.g., for auditing)
+  final DateTime? lastUpdatedAt;   // Database-specific field (nullable)
 
-  ProductDataModel({/* ... constructor ... */});
+  ProductDataModel({
+    required this.id,
+    required this.productName,
+    required this.productDescription,
+    required this.unitPrice,
+    required this.availableStock,
+    required this.createdAt,
+    this.lastUpdatedAt,
+  });
 
+  // Factory constructor to create ProductDataModel from a Map (e.g., from a Firestore document).
   factory ProductDataModel.fromMap(Map<String, dynamic> map) {
-    // Logic to convert from a database map (e.g., JSON, Firestore document)
     return ProductDataModel(
-      id: map['id'],
-      productName: map['product_name'], // Matches database column
-      unitPrice: map['unit_price'],
-      availableStock: map['available_stock'],
-      createdAt: DateTime.parse(map['created_at']),
+      id: map['id'] as String,
+      productName: map['product_name'] as String,
+      productDescription: map['product_description'] as String,
+      unitPrice: (map['unit_price'] as num).toDouble(),
+      availableStock: map['available_stock'] as int,
+      createdAt: DateTime.parse(map['created_at'] as String), // Assuming ISO 8601 string
+      lastUpdatedAt: map['last_updated_at'] != null
+          ? DateTime.parse(map['last_updated_at'] as String)
+          : null,
     );
   }
 
+  // Convert ProductDataModel to a Map for storage (e.g., to a Firestore document).
   Map<String, dynamic> toMap() {
-    // Logic to convert to a database map
     return {
       'id': id,
       'product_name': productName,
+      'product_description': productDescription,
       'unit_price': unitPrice,
       'available_stock': availableStock,
       'created_at': createdAt.toIso8601String(),
+      'last_updated_at': lastUpdatedAt?.toIso8601String(),
     };
   }
 }
@@ -132,24 +190,48 @@ A View Model (sometimes also called a "Presentation Model" or "UI Model") is a d
 
 ```dart
 // lib/presentation/models/product_view_model.dart
+import 'package:intl/intl.dart'; // For currency formatting, typically from pubspec.yaml
+
+// Represents how a product is displayed on a list screen item.
 class ProductListItemViewModel {
   final String id;
   final String title;
+  final String descriptionPreview;
   final String formattedPrice;
-  final String stockStatus; // e.g., "In Stock", "Out of Stock"
+  final String stockStatus;          // e.g., "In Stock", "Low Stock", "Out of Stock"
   final bool isAvailableForPurchase;
+  final String? thumbnailUrl;        // UI-specific: path to image, not directly in core entity
 
-  ProductListItemViewModel({/* ... constructor ... */});
+  ProductListItemViewModel({
+    required this.id,
+    required this.title,
+    required this.descriptionPreview,
+    required this.formattedPrice,
+    required this.stockStatus,
+    required this.isAvailableForPurchase,
+    this.thumbnailUrl,
+  });
 }
 
+// Represents how a product is displayed on a detailed product page.
 class ProductDetailViewModel {
+  final String id;
   final String name;
   final String fullDescription;
   final String formattedPrice;
-  final String stockAvailabilityMessage; // e.g., "Only 5 left!"
-  final String imageUrl; // UI-specific, not in entity or data model
-  // ... other UI-specific fields
-  ProductDetailViewModel({/* ... constructor ... */});
+  final String stockAvailabilityMessage; // e.g., "Only 5 left!", "Currently Unavailable"
+  final String mainImageUrl;             // UI-specific: larger image for detail page
+  final List<String> tags;               // UI-specific: might be derived from description or a separate field
+
+  ProductDetailViewModel({
+    required this.id,
+    required this.name,
+    required this.fullDescription,
+    required this.formattedPrice,
+    required this.stockAvailabilityMessage,
+    required this.mainImageUrl,
+    required this.tags,
+  });
 }
 ```
 
